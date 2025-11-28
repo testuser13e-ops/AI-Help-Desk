@@ -1,0 +1,72 @@
+# Virtual environment
+env/
+venv/
+ENV/
+
+# Tests
+tests/
+pytest.ini
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Development scripts
+scripts/recreate_db_for_local.py
+scripts/ingest_and_verify.sh
+scripts/verify_kb.py
+setup.sh
+
+# Development documentation
+COMPLETE_LOCAL_SETUP.md
+SETUP_GUIDE.md
+TEST_STATUS.md
+TEST_SUMMARY.md
+tests/README.md
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment files (use environment variables instead)
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Git
+.git/
+.gitignore
+
+# Documentation (optional - uncomment if you want to exclude)
+# ARCHITECTURE.md
+# API.md
+# DEPLOYMENT.md
+# TESTING.md
+# KB_STRUCTURE.md
