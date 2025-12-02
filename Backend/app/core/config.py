@@ -33,15 +33,35 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     # CORS Origins - can be set via .env file or environment variable
     # Format: comma-separated list of origins (e.g., "https://example.com,http://localhost:5173")
-    CORS_ORIGINS: Union[str, List[str]] = "https://ai-help-desk-xi.vercel.app,http://localhost:5173,http://localhost:3000"
+    # Note: Trailing slashes are automatically removed for proper CORS matching
+    CORS_ORIGINS: Union[str, List[str]] = "https://ai-help-desk-xi.vercel.app,http://localhost:5173,http://localhost:3000,http://localhost:5174"
     
     @field_validator('CORS_ORIGINS', mode='before')
     @classmethod
     def parse_cors_origins(cls, v):
-        """Parse CORS_ORIGINS from string or list"""
+        """Parse CORS_ORIGINS from string or list, normalize URLs by removing trailing slashes"""
         if isinstance(v, str):
-            # Split comma-separated string and strip whitespace
-            return [origin.strip() for origin in v.split(',') if origin.strip()]
+            # Split comma-separated string, strip whitespace, and remove trailing slashes
+            origins = []
+            for origin in v.split(','):
+                origin = origin.strip()
+                if origin:
+                    # Remove trailing slash for proper CORS matching
+                    # CORS treats "https://example.com" and "https://example.com/" as different origins
+                    origin = origin.rstrip('/')
+                    origins.append(origin)
+            return origins
+        elif isinstance(v, list):
+            # Handle list input, normalize each item
+            normalized = []
+            for origin in v:
+                if isinstance(origin, str):
+                    origin = origin.strip().rstrip('/')
+                    if origin:
+                        normalized.append(origin)
+                else:
+                    normalized.append(origin)
+            return normalized
         return v
     
     # Vector Store (using PostgreSQL pgvector)
