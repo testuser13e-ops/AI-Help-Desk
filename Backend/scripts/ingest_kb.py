@@ -22,6 +22,11 @@ async def ingest_kb():
     loader = KBLoader()
     documents = loader.load_all_documents()
     
+    if len(documents) == 0:
+        print("WARNING: No KB documents found. The application will work but RAG features may be limited.")
+        print("Make sure KB files are available in the kb/ directory or mounted volume.")
+        return
+    
     print(f"Found {len(documents)} KB documents")
     
     # Initialize services

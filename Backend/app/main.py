@@ -1,10 +1,16 @@
 """
 Main FastAPI application entry point
 """
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.api import chat, tickets, metrics
+import logging
+
+# Configure logging
+logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL, logging.INFO))
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="AI Help Desk API",
@@ -15,18 +21,62 @@ app = FastAPI(
 )
 
 # CORS Configuration
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+try:
+    cors_origins = settings.CORS_ORIGINS
+    logger.info(f"CORS origins configured: {cors_origins}")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+except Exception as e:
+    logger.error(f"Error configuring CORS: {e}")
+    # Fallback CORS configuration
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # Include routers
-app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
-app.include_router(tickets.router, prefix="/api/tickets", tags=["tickets"])
-app.include_router(metrics.router, prefix="/api/metrics", tags=["metrics"])
+try:
+    app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
+    app.include_router(tickets.router, prefix="/api/tickets", tags=["tickets"])
+    app.include_router(metrics.router, prefix="/api/metrics", tags=["metrics"])
+    logger.info("API routers registered successfully")
+except Exception as e:
+    logger.error(f"Error registering routers: {e}")
+    raise
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Startup event handler"""
+    try:
+        logger.info("Starting AI Help Desk API...")
+        logger.info(f"Environment: {settings.ENVIRONMENT}")
+        logger.info(f"LLM Provider: {settings.LLM_PROVIDER}")
+        logger.info(f"Embedding Provider: {settings.EMBEDDING_PROVIDER}")
+        
+        # Test database connection
+        try:
+            from app.core.database import engine
+            from sqlalchemy import text
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            logger.info("Database connection successful")
+        except Exception as e:
+            logger.warning(f"Database connection test failed: {e}")
+            logger.warning("Application will start but database operations may fail")
+        
+        logger.info("Startup complete")
+    except Exception as e:
+        logger.error(f"Startup error: {e}")
+        # Don't raise - allow app to start even if some checks fail
 
 
 @app.get("/")
@@ -42,9 +92,32 @@ async def root():
 @app.get("/health")
 async def health_check():
     """Detailed health check"""
-    return {
+    health_status = {
         "status": "healthy",
-        "database": "connected",  # TODO: Add actual DB health check
-        "vector_store": "connected"  # TODO: Add actual vector store health check
+        "service": "AI Help Desk API",
+        "version": "1.0.0"
     }
+    
+    # Check database connection
+    try:
+        from app.core.database import engine
+        from sqlalchemy import text
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        health_status["database"] = "connected"
+    except Exception as e:
+        health_status["database"] = f"error: {str(e)}"
+        health_status["status"] = "degraded"
+    
+    return health_status
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request, exc):
+    """Global exception handler"""
+    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "error": str(exc)}
+    )
 
