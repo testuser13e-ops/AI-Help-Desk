@@ -18,7 +18,6 @@ services:
         value: production
       - key: API_PORT
         value: 8000
-      # CORS_ORIGINS will be updated after frontend deployment
       - key: CORS_ORIGINS
-        value: http://localhost:5173,http://localhost:3000
+        value: https://ai-help-desk-xi.vercel.app,http://localhost:5173,http://localhost:3000
 

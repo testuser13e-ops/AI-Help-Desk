@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
     ENVIRONMENT: str = "development"
-    CORS_ORIGINS: Union[str, List[str]] = "http://localhost:5173,http://localhost:3000"
+    # CORS Origins - can be set via .env file or environment variable
+    # Format: comma-separated list of origins (e.g., "https://example.com,http://localhost:5173")
+    CORS_ORIGINS: Union[str, List[str]] = "https://ai-help-desk-xi.vercel.app,http://localhost:5173,http://localhost:3000"
     
     @field_validator('CORS_ORIGINS', mode='before')
     @classmethod
@@ -54,6 +56,7 @@ class Settings(BaseSettings):
     
     class Config:
         env_file = ".env"
+        env_file_encoding = "utf-8"
         case_sensitive = True
         extra = "ignore"  
 
