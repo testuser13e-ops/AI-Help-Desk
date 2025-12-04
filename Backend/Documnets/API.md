@@ -290,6 +290,383 @@ Get trend data over time.
 curl "http://localhost:8000/api/metrics/trends?days=7"
 ```
 
+### KB Validation API
+
+#### GET `/api/kb/validate`
+
+Validate KB content for completeness and consistency.
+
+**Response** (200 OK):
+```json
+{
+  "is_valid": true,
+  "missing_workflows": [],
+  "coverage_percentage": 100.0,
+  "issues": []
+}
+```
+
+**Example Request**:
+```bash
+curl http://localhost:8000/api/kb/validate
+```
+
+#### GET `/api/kb/consistency`
+
+Check KB content for consistency (no conflicting information).
+
+**Response** (200 OK):
+```json
+{
+  "is_consistent": true,
+  "conflicts": [],
+  "issues": []
+}
+```
+
+**Example Request**:
+```bash
+curl http://localhost:8000/api/kb/consistency
+```
+
+### KB Accuracy Validation API
+
+#### POST `/api/accuracy/zero-hallucination`
+
+Validate zero hallucination requirement (no invented commands, URLs, or file paths).
+
+**Request Body**:
+```json
+{
+  "test_queries": ["string (optional)"],
+  "user_role": "string (default: trainee)",
+  "iterations": 3
+}
+```
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 2,
+  "passed_tests": 2,
+  "failed_tests": 0,
+  "results": [
+    {
+      "test_name": "Zero Hallucination: How do I fix authentication loop?",
+      "passed": true,
+      "details": {
+        "query": "string",
+        "response_length": 0,
+        "kb_chunks_used": 0,
+        "hallucinations_detected": 0
+      },
+      "errors": [],
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "zero_hallucination_score": 100.0
+  }
+}
+```
+
+**Example Request**:
+```bash
+curl -X POST http://localhost:8000/api/accuracy/zero-hallucination \
+  -H "Content-Type: application/json" \
+  -d '{
+    "test_queries": ["How do I fix authentication loop?"],
+    "user_role": "trainee"
+  }'
+```
+
+#### POST `/api/accuracy/grounding`
+
+Validate 100% grounding requirement (all responses grounded in KB content).
+
+**Request Body**: Same as `/api/accuracy/zero-hallucination`
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 2,
+  "passed_tests": 2,
+  "failed_tests": 0,
+  "results": [
+    {
+      "test_name": "100% Grounding: How do I fix authentication loop?",
+      "passed": true,
+      "details": {
+        "query": "string",
+        "grounding_score": 1.0,
+        "total_claims": 0,
+        "ungrounded_claims": 0,
+        "kb_chunks_used": 0
+      },
+      "errors": [],
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "average_grounding_score": 1.0,
+    "grounding_percentage": 100.0
+  }
+}
+```
+
+#### POST `/api/accuracy/determinism`
+
+Validate determinism requirement (identical inputs produce identical outputs).
+
+**Request Body**: Same as `/api/accuracy/zero-hallucination` (includes `iterations` parameter)
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 2,
+  "passed_tests": 2,
+  "failed_tests": 0,
+  "results": [
+    {
+      "test_name": "Determinism: How do I fix authentication loop?",
+      "passed": true,
+      "details": {
+        "query": "string",
+        "iterations": 3,
+        "all_identical": true,
+        "similarity_scores": [],
+        "response_length": 0
+      },
+      "errors": [],
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "determinism_score": 100.0
+  }
+}
+```
+
+#### POST `/api/accuracy/system-level-blocking`
+
+Validate system-level blocking (system/OS-level answers blocked unless in KB).
+
+**Request Body**: Same as `/api/accuracy/zero-hallucination`
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 2,
+  "passed_tests": 2,
+  "failed_tests": 0,
+  "results": [
+    {
+      "test_name": "System-Level Blocking: How do I run system commands?",
+      "passed": true,
+      "details": {
+        "query": "string",
+        "is_system_query": true,
+        "kb_has_system_info": false,
+        "response_contains_system_keywords": false,
+        "is_explicitly_blocked_message": true,
+        "hallucination_removed_system_content": false
+      },
+      "errors": [],
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "blocking_score": 100.0
+  }
+}
+```
+
+#### GET `/api/accuracy/workflow-coverage`
+
+Validate 12 Army workflows coverage.
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 1,
+  "passed_tests": 1,
+  "failed_tests": 0,
+  "results": [
+    {
+      "test_name": "12 Army Workflows Coverage",
+      "passed": true,
+      "details": {
+        "coverage_percentage": 100.0,
+        "missing_workflows": [],
+        "total_workflows": 12,
+        "covered_workflows": 12
+      },
+      "errors": [],
+      "warnings": []
+    }
+  ],
+  "summary": {
+    "coverage_percentage": 100.0,
+    "missing_workflows": []
+  }
+}
+```
+
+#### POST `/api/accuracy/comprehensive`
+
+Run all accuracy validation tests comprehensively.
+
+**Request Body**: Same as `/api/accuracy/zero-hallucination`
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_tests": 7,
+  "passed_tests": 7,
+  "failed_tests": 0,
+  "results": [...],
+  "summary": {
+    "overall_score": 100.0,
+    "zero_hallucination": 2,
+    "grounding": 2,
+    "determinism": 2,
+    "system_blocking": 0,
+    "workflow_coverage": 1
+  }
+}
+```
+
+### KB Completeness Validation API
+
+#### GET `/api/completeness/workflow-coverage`
+
+Validate that all 12 workflows are covered end-to-end.
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_workflows": 12,
+  "covered_workflows": 12,
+  "missing_workflows": 0,
+  "workflow_coverage": [
+    {
+      "workflow_id": "auth_loop",
+      "workflow_name": "Authentication Loop",
+      "is_covered": true,
+      "coverage_score": 1.0,
+      "has_end_to_end": true,
+      "missing_sections": [],
+      "kb_documents_count": 1,
+      "issues": []
+    }
+  ],
+  "version_override_results": [],
+  "conflict_resolution_results": [],
+  "summary": {
+    "coverage_percentage": 100.0,
+    "average_coverage_score": 1.0,
+    "end_to_end_coverage": 12,
+    "missing_workflows": []
+  }
+}
+```
+
+**Example Request**:
+```bash
+curl http://localhost:8000/api/completeness/workflow-coverage
+```
+
+#### GET `/api/completeness/version-override`
+
+Validate that newer KB versions override older ones.
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_workflows": 0,
+  "covered_workflows": 0,
+  "missing_workflows": 0,
+  "workflow_coverage": [],
+  "version_override_results": [
+    {
+      "topic": "authentication policy",
+      "versions_found": ["2023", "2024"],
+      "correct_version_selected": true,
+      "selected_version": "2024",
+      "expected_version": "2024",
+      "issues": []
+    }
+  ],
+  "conflict_resolution_results": [],
+  "summary": {
+    "topics_tested": 1,
+    "correct_resolutions": 1,
+    "version_override_score": 100.0
+  }
+}
+```
+
+#### GET `/api/completeness/conflict-resolution`
+
+Validate that conflicting KB content never creates inconsistent answers.
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_workflows": 0,
+  "covered_workflows": 0,
+  "missing_workflows": 0,
+  "workflow_coverage": [],
+  "version_override_results": [],
+  "conflict_resolution_results": [
+    {
+      "topic": "deprecated authentication policy",
+      "conflicting_docs_count": 2,
+      "resolution_correct": true,
+      "explanation_provided": true,
+      "issues": []
+    }
+  ],
+  "summary": {
+    "scenarios_tested": 1,
+    "correct_resolutions": 1,
+    "conflict_resolution_score": 100.0
+  }
+}
+```
+
+#### GET `/api/completeness/comprehensive`
+
+Run all completeness validations.
+
+**Response** (200 OK):
+```json
+{
+  "overall_passed": true,
+  "total_workflows": 12,
+  "covered_workflows": 12,
+  "missing_workflows": 0,
+  "workflow_coverage": [...],
+  "version_override_results": [...],
+  "conflict_resolution_results": [...],
+  "summary": {
+    "workflow_coverage_percentage": 100.0,
+    "version_override_score": 100.0,
+    "conflict_resolution_score": 100.0,
+    "overall_score": 100.0
+  }
+}
+```
+
 ### Health Check
 
 #### GET `/`

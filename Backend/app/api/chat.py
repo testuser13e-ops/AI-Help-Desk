@@ -6,6 +6,8 @@ from pydantic import BaseModel
 from typing import Optional, List, Dict
 from datetime import datetime
 import uuid
+import re
+import traceback
 from app.services.chat_service import ChatService
 from app.services.guardrail_service import GuardrailService
 from app.services.tier_service import TierService
@@ -15,6 +17,10 @@ from app.services.structured_logging import get_structured_logger, EventType, Lo
 from app.services.adversarial_detection import AdversarialDetectionService
 from app.services.deterministic_cache import get_deterministic_cache
 from app.services.issue_categorization import IssueCategorizationService
+from app.services.ticket_service import TicketService
+from app.services.error_handling_service import ErrorHandlingService, FallbackMode
+from app.core.database import SessionLocal
+from app.models.database import Conversation, Message, Ticket
 
 router = APIRouter()
 
@@ -110,11 +116,9 @@ async def chat(
 
         if "failure_tracking" in context and context["failure_tracking"]:
             # Frontend sent it back - use it
-            print(f"[DEBUG] Using failure_tracking from request context: {context.get('failure_tracking', {})}")
+            pass
         else:
-            # Load from database - get from most recent assistant message
-            from app.core.database import SessionLocal
-            from app.models.database import Conversation, Message
+            # Load from database - get from most recent ticket or message
             db = SessionLocal()
             try:
                 conversation = db.query(Conversation).filter(
@@ -122,29 +126,21 @@ async def chat(
                 ).first()
                 
                 if conversation:
-
-                    recent_messages = db.query(Message).filter(
-                        Message.conversation_id == conversation.id
-                    ).order_by(Message.timestamp.desc()).limit(5).all()
-                    
-
-                    from app.models.database import Ticket
+                    # Try to load from ticket first (most reliable)
                     recent_ticket = db.query(Ticket).filter(
                         Ticket.conversation_id == conversation.id
                     ).order_by(Ticket.created_at.desc()).first()
                     
                     if recent_ticket and recent_ticket.context:
                         stored_context = recent_ticket.context if isinstance(recent_ticket.context, dict) else {}
-                        if "failure_tracking" in stored_context:
+                        if "failure_tracking" in stored_context and stored_context.get("failure_tracking"):
                             context["failure_tracking"] = stored_context.get("failure_tracking", {})
-                            print(f"[DEBUG] Loaded failure_tracking from ticket context: {context.get('failure_tracking', {})}")
             finally:
                 db.close()
             
             # If still no failure_tracking, initialize empty
             if "failure_tracking" not in context:
                 context["failure_tracking"] = {}
-                print(f"[DEBUG] Initialized empty failure_tracking")
         
         # 1. Adversarial detection (before everything else)
         adversarial_result = adversarial_service.detect_adversarial(request.message, context)
@@ -201,6 +197,9 @@ async def chat(
             )
         
         if guardrail_result.blocked:
+            # CRITICAL: Blocked queries must NEVER reach the LLM
+            # Return immediately without any LLM processing
+            
             # Categorize the issue even if guardrail blocks (for analytics)
             category_result = categorization_service.categorize(
                 message=request.message,
@@ -216,7 +215,6 @@ async def chat(
             ticket_id = None
             if guardrail_result.should_escalate:
                 try:
-                    from app.services.ticket_service import TicketService
                     ticket_service = TicketService()
                     ticket = await ticket_service.create_ticket(
                         session_id=request.sessionId,
@@ -237,7 +235,6 @@ async def chat(
                     
                     if ticket:
                         ticket_id = ticket.ticket_id
-                        print(f"[DEBUG GUARDRAIL] Ticket created for blocked request: {ticket_id}")
                         
                         # Log ticket creation
                         logger.log_escalation(
@@ -249,8 +246,8 @@ async def chat(
                             ticket_id=ticket_id
                         )
                 except Exception as e:
-                    print(f"[ERROR] Failed to create ticket for guardrail block: {str(e)}")
                     # Continue even if ticket creation fails
+                    pass
             
             return ChatResponse(
                 answer=guardrail_result.response or "I cannot assist with that request.",
@@ -287,15 +284,45 @@ async def chat(
             is_failure_message = any(indicator in request.message.lower() for indicator in failure_indicators)
             
             if is_failure_message:
-
-                for msg in conversation_history:
-                    if msg.get("role") == "user":
-                        msg_content = msg.get("content", "")
-                        # If message is longer than 20 chars, it's likely the original query
-                        if len(msg_content) > 20 and not any(indicator in msg_content.lower() for indicator in failure_indicators):
-                            original_query = msg_content
-                            print(f"[DEBUG] Using original query from history: {original_query[:50]}")
-                            break
+                # CRITICAL: If we have existing failure_tracking, try to find the query that matches it
+                # This ensures we increment the same issue instead of creating a new one
+                existing_failure_tracking = context.get("failure_tracking", {})
+                matched_query = None
+                
+                if existing_failure_tracking:
+                    # Try to find a query that would generate a signature matching existing failures
+                    for msg in reversed(conversation_history):  # Start from most recent
+                        if msg.get("role") == "user":
+                            msg_content = msg.get("content", "")
+                            # Skip failure messages
+                            if any(indicator in msg_content.lower() for indicator in failure_indicators):
+                                continue
+                            
+                            # Generate signature for this query to see if it matches existing tracking
+                            test_context = {"original_query": msg_content}
+                            test_signature = tier_service.failure_tracker._generate_issue_signature(msg_content, test_context)
+                            
+                            # If this signature matches an existing failure entry, use this query
+                            if test_signature in existing_failure_tracking:
+                                matched_query = msg_content
+                                break
+                
+                # If no match found, use the most recent non-failure user message
+                # This is more likely to be the query the user is referring to
+                if not matched_query:
+                    for msg in reversed(conversation_history):  # Start from most recent
+                        if msg.get("role") == "user":
+                            msg_content = msg.get("content", "")
+                            # Skip failure messages
+                            if any(indicator in msg_content.lower() for indicator in failure_indicators):
+                                continue
+                            # If message is longer than 20 chars, it's likely the original query
+                            if len(msg_content) > 20:
+                                matched_query = msg_content
+                                break
+                
+                if matched_query:
+                    original_query = matched_query
         
 
         context["original_query"] = original_query
@@ -431,7 +458,6 @@ async def chat(
             if original_query:
                 context_with_role["original_query"] = original_query
             
-
             needs_escalation = await tier_service.should_escalate(
                 tier=tier_result.tier,
                 severity=tier_result.severity,
@@ -443,19 +469,12 @@ async def chat(
                 kb_answer=chat_result.answer  # Pass KB answer to check for escalation instructions
             )
             
-            # Get failure count for response and debug logging
+            # Get failure count for response
             failure_count = tier_service.failure_tracker.get_failure_count(context_with_role)
-            
-            # Debug: Log escalation decision
-            if needs_escalation:
-                print(f"[DEBUG ESCALATION] Escalation triggered for message: {request.message[:50]}")
-                print(f"[DEBUG ESCALATION] Current failure count: {failure_count}")
-                print(f"[DEBUG ESCALATION] Context failure_tracking: {context_with_role.get('failure_tracking', {})}")
             
             # CRITICAL: Create ticket automatically if escalation is needed
             # Backend should handle ticket creation, not rely on frontend
             if needs_escalation:
-                from app.services.ticket_service import TicketService
                 ticket_service = TicketService()
                 
                 # Determine escalation reason and ticket tier
@@ -507,7 +526,6 @@ async def chat(
                     
                     if ticket:
                         ticket_id = ticket.ticket_id
-                        print(f"[DEBUG ESCALATION] Ticket created automatically: {ticket_id}")
                         
                         # Log ticket creation with escalated tier
                         logger.log_escalation(
@@ -519,8 +537,8 @@ async def chat(
                             ticket_id=ticket_id
                         )
                 except Exception as e:
-                    print(f"[ERROR] Failed to create ticket automatically: {str(e)}")
                     # Continue even if ticket creation fails
+                    pass
             
             # If escalation happened, add note to answer
             if needs_escalation:
@@ -601,7 +619,6 @@ async def chat(
             # Look for documents with years in titles (e.g., "Policy 2023" vs "Policy 2024")
             years_in_titles = []
             for title in titles:
-                import re
                 year_match = re.search(r'\b(19|20)\d{2}\b', title)
                 if year_match:
                     years_in_titles.append((title, int(year_match.group())))
@@ -637,9 +654,6 @@ async def chat(
             chunks_found=len(chat_result.kb_references),
             top_score=chat_result.confidence
         )
-        print(f"[DEBUG] Confidence: {chat_result.confidence}, KB References: {len(chat_result.kb_references)}")
-        if chat_result.kb_references:
-            print(f"[DEBUG] Top chunk scores: {[ref.get('score', 'N/A') for ref in chat_result.kb_references[:3]]}")
         
         # Check if answer has solution steps (1.2 section)
         has_solution_steps = "1.2" in chat_result.answer or "Self-Service Steps" in chat_result.answer or "Instruct the user to" in chat_result.answer
@@ -653,8 +667,6 @@ async def chat(
         
         if kb_has_clarifying_questions and not clarification_result.needs_clarification:
             # Extract the questions from the answer - look for numbered list
-            import re
-
             question_patterns = [
                 r'Before suggesting steps[^\n]*\n\n((?:\d+\.\s+[^\n]+\n?)+)',
                 r'### 1\.1 Required Clarifying Questions[^\n]*\n\nBefore suggesting steps[^\n]*\n\n((?:\d+\.\s+[^\n]+\n?)+)',
@@ -743,8 +755,6 @@ async def chat(
         
         # Store failure_tracking in database for persistence
         if "failure_tracking" in updated_context and updated_context["failure_tracking"]:
-            from app.core.database import SessionLocal
-            from app.models.database import Conversation, Ticket
             db = SessionLocal()
             try:
                 conversation = db.query(Conversation).filter(
@@ -752,8 +762,7 @@ async def chat(
                 ).first()
                 
                 if conversation:
-                    # Store failure_tracking in the most recent ticket's context
-                    # If no ticket exists yet, we'll store it when ticket is created
+                    # Store failure_tracking in the most recent ticket's context (preferred)
                     recent_ticket = db.query(Ticket).filter(
                         Ticket.conversation_id == conversation.id
                     ).order_by(Ticket.created_at.desc()).first()
@@ -764,7 +773,6 @@ async def chat(
                         ticket_context["failure_tracking"] = updated_context["failure_tracking"]
                         recent_ticket.context = ticket_context
                         db.commit()
-                        print(f"[DEBUG] Stored failure_tracking in ticket context: {updated_context['failure_tracking']}")
             finally:
                 db.close()
         
@@ -797,8 +805,38 @@ async def chat(
         )
         
     except Exception as e:
-        import traceback
+        # CRITICAL: Use error handling service to prevent exception leakage
+        error_handler = ErrorHandlingService()
+        logger = get_structured_logger()
+        
+        # Log full error details internally (for debugging)
         error_detail = f"Error processing chat: {str(e)}\n{traceback.format_exc()}"
-        print(f"API Error: {error_detail}")  # Log to console for debugging
-        raise HTTPException(status_code=500, detail=f"Error processing chat: {str(e)}")
+        logger.log_error(
+            session_id=request.sessionId,
+            user_role=request.userRole,
+            message=request.message,
+            error_type=type(e).__name__,
+            error_message=str(e),
+            stack_trace=traceback.format_exc()
+        )
+        
+        # Get safe fallback response (no internal details exposed)
+        fallback_response = error_handler.handle_general_error(e, {"session_id": request.sessionId})
+        
+        # Determine if we should escalate (system errors should be escalated)
+        should_escalate = True  # System errors should always escalate
+        
+        # Return safe error response (no exception details)
+        return ChatResponse(
+            answer=fallback_response.get("answer", "I encountered an error processing your request. Please try again or contact support if the issue persists."),
+            kbReferences=[],
+            confidence=0.0,
+            tier="TIER_0",
+            severity="HIGH",
+            needsEscalation=should_escalate,
+            guardrail=GuardrailInfo(blocked=False, reason=None),
+            needsClarification=False,
+            sentiment={"sentiment": "neutral", "score": 0},
+            category="system_error"
+        )
 

@@ -9,9 +9,13 @@ import numpy as np
 from app.core.database import get_db
 from app.models.database import KBDocument
 from app.services.embedding_service import EmbeddingService
+from app.services.error_handling_service import ErrorHandlingService
 from contextlib import contextmanager
 import uuid
 from datetime import date, datetime
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def sanitize_metadata_for_json(metadata: Any) -> Any:
@@ -34,6 +38,7 @@ class VectorStore:
     def __init__(self, db: Session = None):
         self.embedding_service = EmbeddingService()
         self._db = db
+        self.error_handler = ErrorHandlingService()
     
     @contextmanager
     def _get_db(self):
@@ -54,8 +59,13 @@ class VectorStore:
         Returns list of results with scores
         """
         try:
-            # Generate embedding for query
-            query_embedding = await self.embedding_service.generate_embedding(query)
+            # Generate embedding for query (may raise embedding error)
+            try:
+                query_embedding = await self.embedding_service.generate_embedding(query)
+            except Exception as embed_error:
+                # Handle embedding service errors
+                logger.error(f"Embedding error: {str(embed_error)}")
+                raise  # Re-raise to be caught by outer handler
             
             with self._get_db() as db:
                 # Convert embedding to list (pgvector/psycopg2 needs list, not numpy array)
@@ -118,8 +128,9 @@ class VectorStore:
                 return formatted_results
                 
         except Exception as e:
-            # Return empty on error
-            print(f"Error in vector search: {str(e)}")
+            # Handle vector DB or embedding errors gracefully
+            logger.error(f"Vector search error: {str(e)}")
+            # Return empty results (caller should handle gracefully)
             return []
     
     async def add_documents(self, documents: List[Dict], db: Optional[Session] = None):
@@ -206,7 +217,6 @@ class VectorStore:
                 
                 return formatted_results
         except Exception as e:
-            print(f"Error getting chunks from document: {str(e)}")
             return []
     
     async def ensure_pgvector_extension(self, db: Optional[Session] = None):
@@ -226,7 +236,7 @@ class VectorStore:
             if not use_external_db:
                 session.commit()
         except Exception as e:
-            print(f"Note: pgvector extension may already exist or require superuser: {str(e)}")
+            pass
         finally:
             if not use_external_db:
                 session.close()

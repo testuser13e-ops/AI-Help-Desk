@@ -5,6 +5,14 @@ from typing import List, Dict
 from app.core.config import settings
 from app.services.llm_providers.base import BaseLLMProvider
 
+try:
+    import httpx
+except ImportError as e:
+    raise ImportError(
+        "httpx is required for LocalLLMProvider. "
+        "Install with: pip install httpx"
+    ) from e
+
 
 class LocalLLMProvider(BaseLLMProvider):
     """Local LLM implementation (Ollama, Llama, etc.)"""
@@ -23,8 +31,6 @@ class LocalLLMProvider(BaseLLMProvider):
     ) -> str:
         """Generate response using local LLM (e.g., Ollama)"""
         try:
-            import httpx
-            
             # Combine system prompt and messages
             prompt = system_prompt + "\n\n"
             for msg in messages:
@@ -49,8 +55,6 @@ class LocalLLMProvider(BaseLLMProvider):
                 response.raise_for_status()
                 result = response.json()
                 return result.get("response", "")
-        except ImportError:
-            raise ValueError("httpx not installed. Install with: pip install httpx")
         except Exception as e:
             raise Exception(f"Error calling local LLM: {str(e)}")
 

@@ -187,7 +187,6 @@ class FailureTrackingService:
                 # Last resort: use first 5 words of original message
                 signature = "_".join(message.lower().split()[:5])
         
-        print(f"[DEBUG FAILURE TRACKING] Generated signature: '{signature}' from query: '{original_query or message}'")
         return signature
     
     def get_failure_count(self, context: Dict, issue_signature: Optional[str] = None) -> int:

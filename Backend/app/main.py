@@ -4,20 +4,55 @@ Main FastAPI application entry point
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from contextlib import asynccontextmanager
+from sqlalchemy import text
 from app.core.config import settings
-from app.api import chat, tickets, metrics
+from app.core.database import engine
+from app.api import chat, tickets, metrics, kb_validation, kb_accuracy_validation, kb_completeness_validation
 import logging
 
 # Configure logging
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL, logging.INFO))
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown events"""
+    # Startup
+    try:
+        logger.info("Starting AI Help Desk API...")
+        logger.info(f"Environment: {settings.ENVIRONMENT}")
+        logger.info(f"LLM Provider: {settings.LLM_PROVIDER}")
+        logger.info(f"Embedding Provider: {settings.EMBEDDING_PROVIDER}")
+        
+        # Test database connection
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            logger.info("Database connection successful")
+        except Exception as e:
+            logger.warning(f"Database connection test failed: {e}")
+            logger.warning("Application will start but database operations may fail")
+        
+        logger.info("Startup complete")
+    except Exception as e:
+        logger.error(f"Startup error: {e}")
+        # Don't raise - allow app to start even if some checks fail
+    
+    yield
+    
+    # Shutdown (if needed)
+    logger.info("Shutting down AI Help Desk API...")
+
+
 app = FastAPI(
     title="AI Help Desk API",
     description="RAG-based AI Help Desk Platform for CyberLab",
     version="1.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan
 )
 
 # CORS Configuration
@@ -47,36 +82,13 @@ try:
     app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
     app.include_router(tickets.router, prefix="/api/tickets", tags=["tickets"])
     app.include_router(metrics.router, prefix="/api/metrics", tags=["metrics"])
+    app.include_router(kb_validation.router, prefix="/api/kb", tags=["kb"])
+    app.include_router(kb_accuracy_validation.router, prefix="/api/accuracy", tags=["kb accuracy validation"])
+    app.include_router(kb_completeness_validation.router, prefix="/api/completeness", tags=["kb completeness validation"])
     logger.info("API routers registered successfully")
 except Exception as e:
     logger.error(f"Error registering routers: {e}")
     raise
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Startup event handler"""
-    try:
-        logger.info("Starting AI Help Desk API...")
-        logger.info(f"Environment: {settings.ENVIRONMENT}")
-        logger.info(f"LLM Provider: {settings.LLM_PROVIDER}")
-        logger.info(f"Embedding Provider: {settings.EMBEDDING_PROVIDER}")
-        
-        # Test database connection
-        try:
-            from app.core.database import engine
-            from sqlalchemy import text
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-            logger.info("Database connection successful")
-        except Exception as e:
-            logger.warning(f"Database connection test failed: {e}")
-            logger.warning("Application will start but database operations may fail")
-        
-        logger.info("Startup complete")
-    except Exception as e:
-        logger.error(f"Startup error: {e}")
-        # Don't raise - allow app to start even if some checks fail
 
 
 @app.get("/")
@@ -100,8 +112,6 @@ async def health_check():
     
     # Check database connection
     try:
-        from app.core.database import engine
-        from sqlalchemy import text
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         health_status["database"] = "connected"

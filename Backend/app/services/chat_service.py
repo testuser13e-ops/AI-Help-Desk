@@ -112,7 +112,7 @@ class ChatService:
             # Store assistant message
             # CRITICAL: Store failure_tracking in message context so it persists
             message_context = {}
-            if "failure_tracking" in context:
+            if "failure_tracking" in context and context.get("failure_tracking"):
                 message_context["failure_tracking"] = context["failure_tracking"]
             
             assistant_msg = Message(

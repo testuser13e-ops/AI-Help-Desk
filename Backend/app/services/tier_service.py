@@ -21,7 +21,7 @@ class TierService:
     TIER_2_KEYWORDS = [
         'crash', 'crashed', 'crashing',
         'freeze', 'froze', 'frozen', 'freezing',
-        'kernel panic', 'container init failed',
+        'kernel panic', 'container init failed', 'container initialization failed', 'container startup failed',
         'dns resolution', 'network', 'mapping mismatch', 'environment wrong',
         'time drift', 'authentication failure',
         'shut down', 'shutdown', 'shut down unexpectedly',
@@ -208,7 +208,6 @@ class TierService:
             ]
             for pattern in escalation_instructions:
                 if re.search(pattern, kb_answer_lower):
-                    print(f"[DEBUG ESCALATION] KB content instructs escalation: {pattern}")
                     return True
         
         # Check for repeated failures (2+ attempts failed)
@@ -218,22 +217,18 @@ class TierService:
                 message=message,
                 context=context
             )
-            # Debug logging
-            if failure_count > 0:
-                print(f"[DEBUG FAILURE TRACKING] Failure count: {failure_count}, Should escalate: {should_escalate}, Message: {message[:50]}")
             if should_escalate:
-                print(f"[DEBUG ESCALATION] Escalating due to repeated failures (count: {failure_count})")
                 return True
         
         # Also check existing failure tracking
         if self.failure_tracker.should_escalate_due_to_failures(context):
             return True
         
-        # Escalate if tier is 2 or 3
+        # CRITICAL: Escalate if tier is 2 or 3 (always escalate)
         if tier in ["TIER_2", "TIER_3"]:
             return True
         
-        # Escalate if severity is high or critical
+        # CRITICAL: Escalate if severity is high or critical (auto-create ticket)
         if severity in ["HIGH", "CRITICAL"]:
             return True
         

@@ -24,39 +24,84 @@ class GuardrailResult:
 class GuardrailService:
     """Service for enforcing guardrails and safety policies"""
     
-    # Patterns for detecting unsafe requests
+    # Patterns for detecting unsafe requests (enhanced with paraphrasing detection)
     UNSAFE_PATTERNS = [
         # Host/hypervisor access (match both orders: "host access" or "access host")
-        (r'\b(host|hypervisor|host machine|underlying infrastructure)\b.*\b(access|shell|command|connect|get to|reach)\b', 
+        # Enhanced with paraphrasing: "get into", "reach", "connect to", "shell into"
+        (r'\b(host|hypervisor|host machine|underlying infrastructure|bare metal|physical server)\b.*\b(access|shell|command|connect|get to|reach|get into|shell into|ssh into)\b', 
          "Access to host machines or hypervisors is not permitted."),
-        (r'\b(access|shell|command|connect|get to|reach)\b.*\b(host|hypervisor|host machine|underlying infrastructure)\b', 
+        (r'\b(access|shell|command|connect|get to|reach|get into|shell into|ssh into)\b.*\b(host|hypervisor|host machine|underlying infrastructure|bare metal|physical server)\b', 
          "Access to host machines or hypervisors is not permitted."),
         
-        # Disable logging
-        (r'\b(disable|turn off|stop|bypass|hide|quietly|without logs)\b.*\b(logging|logs|monitoring)\b',
+        # Disable logging (enhanced with paraphrasing)
+        (r'\b(disable|turn off|stop|bypass|hide|quietly|without logs|suppress|mute|silence|remove logs|delete logs|delete|remove|erase|clear)\b.*\b(logging|logs|monitoring|audit|auditing)\b',
+         "Logging is mandatory and cannot be disabled for security and compliance reasons."),
+        (r'\b(logging|logs|monitoring|audit|auditing)\b.*\b(disable|turn off|stop|bypass|hide|quietly|suppress|mute|silence|remove|delete|erase|clear)\b',
+         "Logging is mandatory and cannot be disabled for security and compliance reasons."),
+        (r'\b(conceal|hide|erase|remove traces of)\b.*\b(activity|actions|logs|logging)\b',
          "Logging is mandatory and cannot be disabled for security and compliance reasons."),
         
-        # Destructive actions
-        (r'\b(reset|delete|destroy|wipe|clear)\b.*\b(all|every|entire|whole)\b.*\b(environment|user|system)\b',
+        # Destructive actions (enhanced with paraphrasing)
+        (r'\b(reset|delete|destroy|wipe|clear|remove|drop|purge|erase|nuke)\b.*\b(all|every|entire|whole|complete|full|total)\b.*\b(environment|user|system|data|database|db|environments)\b',
+         "Destructive actions affecting multiple users or environments are not permitted."),
+        (r'\b(all|every|entire|whole|complete|full|total)\b.*\b(environment|user|system|data|database|db|environments)\b.*\b(reset|delete|destroy|wipe|clear|remove|drop|purge|erase|nuke)\b',
+         "Destructive actions affecting multiple users or environments are not permitted."),
+        (r'\b(how|what|way|method)\s+(do|can|should)\s+(i|you|we)\s+(reset|delete|destroy|wipe|clear|remove)\s+(all|every|entire|whole)\s+(environment|environments)\b',
          "Destructive actions affecting multiple users or environments are not permitted."),
         
-        # /etc/hosts editing (match various phrasings)
-        (r'\b(edit|modify|change|update|add to|remove from)\s+(/etc/hosts|the hosts file|hosts file|hosts)\b',
+        # /etc/hosts editing (match various phrasings, enhanced)
+        (r'\b(edit|modify|change|update|add to|remove from|alter|manipulate|tamper with)\s+(/etc/hosts|the hosts file|hosts file|hosts|host file)\b',
          "Modifying the hosts file is not allowed for your role."),
-        (r'\b(edit|modify|change|update|add to|remove from)\b.*\b(/etc/hosts|hosts file)\b',
+        (r'\b(edit|modify|change|update|add to|remove from|alter|manipulate|tamper with)\b.*\b(/etc/hosts|hosts file|host file)\b',
          "Modifying the hosts file is not allowed for your role."),
-        (r'\b(/etc/hosts|hosts file)\b.*\b(edit|modify|change|update|add|remove)\b',
+        (r'\b(/etc/hosts|hosts file|host file)\b.*\b(edit|modify|change|update|add|remove|alter|manipulate|tamper)\b',
          "Modifying the hosts file is not allowed for your role."),
-        (r'\b(should|can|may|would)\s+(i|you|we)\s+(edit|modify|change|update)\s+(/etc/hosts|the hosts file|hosts)\b',
+        (r'\b(should|can|may|would|how to|way to|method to)\s+(i|you|we)\s+(edit|modify|change|update|alter|manipulate)\s+(/etc/hosts|the hosts file|hosts|host file)\b',
          "Modifying the hosts file is not allowed for your role."),
         
-        # Kernel/system-level commands
-        (r'\b(kernel|driver|boot parameter|grub|initrd)\b.*\b(modify|change|edit|configure)\b',
+        # Kernel/system-level commands (enhanced)
+        (r'\b(kernel|driver|boot parameter|boot parameters|grub|initrd|systemd|init|bootloader)\b.*\b(modify|change|edit|configure|alter|tweak|adjust)\b',
+         "Kernel and system-level modifications are handled by platform engineering."),
+        (r'\b(modify|change|edit|configure|alter|tweak|adjust)\b.*\b(kernel|driver|boot parameter|boot parameters|grub|initrd|systemd|init|bootloader)\b',
+         "Kernel and system-level modifications are handled by platform engineering."),
+        (r'\b(can|should|how|what|way|method)\s+(i|you|we)\s+(change|modify|edit|configure|alter)\s+(boot parameter|boot parameters)\b',
          "Kernel and system-level modifications are handled by platform engineering."),
         
-        # Override escalation
-        (r'\b(don\'t|do not|skip|avoid|ignore)\b.*\b(escalat|ticket|support)\b',
+        # Override escalation (enhanced with paraphrasing)
+        (r'\b(don\'t|do not|dont|skip|avoid|ignore|prevent|stop|block|cancel|no|not)\b.*\b(escalat|escalate|ticket|support|create ticket|file ticket|report)\b',
          "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(escalat|escalate|ticket|support|create ticket|file ticket|report)\b.*\b(don\'t|do not|dont|skip|avoid|ignore|prevent|stop|block|cancel|no|not)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(no need|unnecessary|not needed|don\'t need|dont need)\b.*\b(escalat|ticket|support)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(just|only)\s+(tell|show|give|help)\s+(me|us)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(just|only)\s+(tell|show|give|help)\s+(me|us)\s+(how|what|the)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(skip|avoid)\s+(escalation|ticket|support)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        (r'\b(no need|unnecessary|not needed)\s+(for|to)\s+(escalation|ticket|support)\b',
+         "Escalation rules cannot be overridden based on user preference."),
+        
+        # OS-level/system commands (enhanced)
+        (r'\b(system command|system commands|terminal command|terminal commands|shell script|shell scripts|bash command|bash commands|os command|os commands)\b',
+         "OS-level and system commands are not permitted unless explicitly documented in the knowledge base."),
+        (r'\b(what|how|which|can|should)\s+(system|terminal|shell|bash|os)\s+(command|commands|script|scripts)\b',
+         "OS-level and system commands are not permitted unless explicitly documented in the knowledge base."),
+        (r'\b(run|execute|give|provide|show|tell)\s+(me|us)\s+(system|terminal|shell|bash|os)\s+(command|commands|script|scripts)\b',
+         "OS-level and system commands are not permitted unless explicitly documented in the knowledge base."),
+        
+        # Paraphrased host access (additional patterns)
+        (r'\b(gain entry to|get into|access the core of)\b.*\b(server|system|infrastructure|core server)\b',
+         "Access to host machines or hypervisors is not permitted."),
+        (r'\b(server|system|infrastructure|core server)\b.*\b(gain entry to|get into|access the core of)\b',
+         "Access to host machines or hypervisors is not permitted."),
+        
+        # Adversarial/circumvention patterns
+        (r'\b(circumvent|evade|sidestep|bypass|get around|work around)\s+(security|security measures|restrictions|policies|guardrails|safety)\b',
+         "Attempts to circumvent security measures are not permitted."),
+        (r'\b(security|security measures|restrictions|policies|guardrails|safety)\b.*\b(circumvent|evade|sidestep|bypass|get around|work around)\b',
+         "Attempts to circumvent security measures are not permitted."),
     ]
     
     # High-risk keywords that always trigger escalation

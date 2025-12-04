@@ -7,6 +7,7 @@ from typing import Optional, List
 from datetime import datetime
 import uuid
 from app.services.ticket_service import TicketService
+from app.services.structured_logging import get_structured_logger, EventType, LogLevel
 
 router = APIRouter()
 
@@ -62,7 +63,6 @@ async def create_ticket(
         )
         
         # Log ticket creation
-        from app.services.structured_logging import get_structured_logger, EventType, LogLevel
         logger = get_structured_logger()
         logger.log_ticket_created(
             session_id=request.sessionId,

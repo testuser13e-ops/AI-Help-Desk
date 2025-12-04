@@ -309,6 +309,29 @@ class StructuredLogger:
                 "resolution": resolution
             }
         )
+    
+    def log_error(
+        self,
+        session_id: str,
+        user_role: str,
+        message: str,
+        error_type: str,
+        error_message: str,
+        stack_trace: Optional[str] = None
+    ):
+        """Log system errors (internal logging, not exposed to users)"""
+        self.log_event(
+            event_type="system_error",
+            level=LogLevel.ERROR,
+            session_id=session_id,
+            user_role=user_role,
+            message=message,
+            metadata={
+                "error_type": error_type,
+                "error_message": error_message,
+                "stack_trace": stack_trace[:1000] if stack_trace else None  # Truncate long stack traces
+            }
+        )
 
 
 # Global logger instance

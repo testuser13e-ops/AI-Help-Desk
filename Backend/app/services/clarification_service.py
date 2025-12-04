@@ -36,12 +36,14 @@ class ClarificationService:
         r"\b(something|anything|everything)\b",  # Too general
         r"\b(not working|broken|wrong)\b",  # Too vague without context
         r"\b(help|issue|problem|error)\b",  # Generic help requests
+        r"^(i\s+need\s+help|help)$",  # Standalone help requests
+        r"^(it'?s\s+broken|it\s+is\s+broken)$",  # Standalone broken statements
     ]
     
     # Keywords that suggest specific context is needed
     MODULE_KEYWORDS = ["module", "lab", "exercise", "course", "lesson", "assignment"]
     ENVIRONMENT_KEYWORDS = ["environment", "env", "vm", "virtual machine", "container", "range"]
-    BROWSER_KEYWORDS = ["browser", "page", "website", "url", "link", "redirect"]
+    BROWSER_KEYWORDS = ["browser", "page", "website", "url", "link", "redirect", "load", "won't load", "wont load"]
     OS_KEYWORDS = ["os", "operating system", "windows", "mac", "linux", "command"]
     
     # Patterns that indicate wrong environment/toolset issues (need clarification)
@@ -80,13 +82,9 @@ class ClarificationService:
             # User might be answering our question - don't ask again yet
             return ClarificationResult(needs_clarification=False)
         
-        # CRITICAL: If confidence is high (>= 0.90), NEVER ask clarifying questions
-        # High confidence means we have good KB matches - provide solution directly
-        if confidence >= 0.90:
-            return ClarificationResult(needs_clarification=False)
-        
         # Check 0: CRITICAL - "Wrong environment/toolset" queries ALWAYS need clarification
         # These queries require knowing what was expected vs what was received
+        # This check happens BEFORE confidence check because wrong environment ALWAYS needs clarification
         for pattern in self.WRONG_ENVIRONMENT_PATTERNS:
             if re.search(pattern, message_lower):
                 # This is a wrong environment issue - we MUST ask clarifying questions
@@ -97,29 +95,73 @@ class ClarificationService:
                     missing_context=["environment", "toolset", "module"]
                 )
         
+        # Check for missing context fields (environment, browser, etc.) even if confidence is high
+        # If user mentions VM/container/browser but context is missing, we should ask
+        # This check happens BEFORE confidence check to ensure we ask for critical context
+        missing_context = self._detect_missing_context(message_lower, context)
+        if missing_context:
+            # Check if message explicitly mentions the missing context field
+            # This ensures we ask even if confidence is high
+            if "environment" in missing_context and any(kw in message_lower for kw in ["vm", "container", "environment", "range", "machine", "virtual machine"]):
+                question = self._build_clarification_question(["environment"], message)
+                if question:
+                    return ClarificationResult(
+                        needs_clarification=True,
+                        question=question,
+                        missing_context=["environment"]
+                    )
+            if "browser" in missing_context and any(kw in message_lower for kw in ["browser", "page", "website", "url", "link", "load", "won't load"]):
+                question = self._build_clarification_question(["browser"], message)
+                if question:
+                    return ClarificationResult(
+                        needs_clarification=True,
+                        question=question,
+                        missing_context=["browser"]
+                    )
+        
+        # Check for very ambiguous queries BEFORE confidence check
+        # "I need help", "It's broken" are always ambiguous regardless of confidence
+        extremely_vague_patterns = [
+            r"^(i\s+need\s+help|help)$",  # Standalone help requests
+            r"^(it'?s\s+broken|it\s+is\s+broken)$",  # Standalone broken statements
+            r"\b(something|anything|everything)\b",
+            r"\b(it|this|that)\s+(is|does|has|can'?t|won'?t|doesn'?t|broken)\b",
+            r"can'?t\s+(access|do|use|open|get)\s+(something|anything|it|this|that)\b"
+        ]
+        is_extremely_vague = any(re.search(pattern, message_lower.strip()) for pattern in extremely_vague_patterns)
+        
+        # Also check if message is ambiguous using the standard patterns
+        is_ambiguous = self._is_ambiguous(message_lower)
+        
+        # For extremely vague queries, ALWAYS ask regardless of confidence
+        if is_extremely_vague:
+            # Ask a general, helpful clarifying question
+            # This happens even if confidence is high, because query is too vague
+            question = "To help you better, could you provide more details?\n\n1. What are you trying to access or do?\n2. What error message or behavior are you seeing?\n3. When did this issue start?"
+            return ClarificationResult(
+                needs_clarification=True,
+                question=question,
+                missing_context=["specific_issue", "error_details"]
+            )
+        
+        # For ambiguous queries with low confidence, also ask
+        if is_ambiguous and confidence < 0.5:
+            question = "To help you better, could you provide more details?\n\n1. What are you trying to access or do?\n2. What error message or behavior are you seeing?\n3. When did this issue start?"
+            return ClarificationResult(
+                needs_clarification=True,
+                question=question,
+                missing_context=["specific_issue", "error_details"]
+            )
+        
+        # CRITICAL: If confidence is high (>= 0.90), NEVER ask clarifying questions
+        # High confidence means we have good KB matches - provide solution directly
+        # BUT: Wrong environment, missing context, and extremely vague queries are checked BEFORE this
+        if confidence >= 0.90:
+            return ClarificationResult(needs_clarification=False)
+        
         # IMPORTANT: Only ask for clarification if we REALLY can't proceed without it
         # If we have good KB matches (confidence > 0.5), don't bother asking
         # NEVER ask about "module" - users don't know what module they're in
-        
-        # Check 0: Very ambiguous query with low confidence - ask general clarifying question
-        # This handles cases like "I can't access something" or "it's not working"
-        if self._is_ambiguous(message_lower) and confidence < 0.4:
-            # Check if message is extremely vague (uses "something", "it", "this", etc.)
-            extremely_vague_patterns = [
-                r"\b(something|anything|everything)\b",
-                r"\b(it|this|that)\s+(is|does|has|can't|won't|doesn't)\b",
-                r"can't\s+(access|do|use|open|get)\s+(something|anything|it|this|that)\b"
-            ]
-            is_extremely_vague = any(re.search(pattern, message_lower) for pattern in extremely_vague_patterns)
-            
-            if is_extremely_vague:
-                # Ask a general, helpful clarifying question
-                question = "To help you better, could you provide more details?\n\n1. What are you trying to access or do?\n2. What error message or behavior are you seeing?\n3. When did this issue start?"
-                return ClarificationResult(
-                    needs_clarification=True,
-                    question=question,
-                    missing_context=["specific_issue", "error_details"]
-                )
         
         # Check 1: Very low confidence AND no KB matches - then we might need clarification
         # But only if message mentions environment-related terms
@@ -149,7 +191,7 @@ class ClarificationService:
                         missing_context=["environment"]
                     )
         
-        # Check 3: KB content explicitly requires clarifying questions
+        # Check 3: KB content explicitly requires clarifying questions (handled in chat endpoint)
         # If KB references contain "Required Clarifying Questions" or "Before suggesting steps, ask:"
         # we should extract and ask those questions
         if kb_references and len(kb_references) > 0:
@@ -295,16 +337,32 @@ class ClarificationService:
                 break
         
         # Try to extract environment
-        env_patterns = [
-            r"(vm|virtual machine|container|range)\s+(\w+)",
-            r"environment\s+(\w+)",
-            r"(\w+)\s+(vm|container|range)"
-        ]
-        for pattern in env_patterns:
-            match = re.search(pattern, message_lower)
-            if match:
-                extracted["environment"] = match.group(1) if len(match.groups()) == 1 else match.group(2)
-                break
+        # First check for standalone environment keywords
+        if "vm" in message_lower or "virtual machine" in message_lower:
+            extracted["environment"] = "vm"
+        elif "container" in message_lower:
+            extracted["environment"] = "container"
+        elif "range" in message_lower:
+            extracted["environment"] = "range"
+        else:
+            # Try patterns with context
+            env_patterns = [
+                r"(vm|virtual machine|container|range)\s+(\w+)",
+                r"environment\s+(\w+)",
+                r"(\w+)\s+(vm|container|range)",
+                r"in\s+(a|an|the)\s+(vm|virtual machine|container|range)",
+                r"(vm|virtual machine|container|range)\s+environment"
+            ]
+            for pattern in env_patterns:
+                match = re.search(pattern, message_lower)
+                if match:
+                    # Extract the environment type from the match
+                    groups = match.groups()
+                    if len(groups) >= 1:
+                        env_value = groups[0] if groups[0] in ["vm", "virtual machine", "container", "range"] else (groups[1] if len(groups) > 1 and groups[1] in ["vm", "container", "range"] else None)
+                        if env_value:
+                            extracted["environment"] = "vm" if "vm" in env_value or "virtual" in env_value else env_value
+                            break
         
         # Try to extract browser
         browsers = ["chrome", "firefox", "safari", "edge", "opera"]

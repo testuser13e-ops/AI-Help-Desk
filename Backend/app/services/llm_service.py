@@ -2,8 +2,13 @@
 LLM service - handles language model interactions
 """
 from typing import List, Dict, Optional
+import logging
 from app.core.config import settings
 from app.services.llm_providers.factory import get_llm_provider
+from app.services.hallucination_validator import HallucinationValidator
+from app.services.error_handling_service import ErrorHandlingService, FallbackMode
+
+logger = logging.getLogger(__name__)
 
 
 class LLMService:
@@ -13,6 +18,8 @@ class LLMService:
         # Use provider factory to get appropriate LLM provider
         # This allows easy swapping between OpenAI, local models, or templates
         self.provider = get_llm_provider()
+        self.hallucination_validator = HallucinationValidator()
+        self.error_handler = ErrorHandlingService()
     
     async def generate_response(
         self,
@@ -94,13 +101,34 @@ Knowledge Base Chunks:
         })
         
         try:
-            # Use provider abstraction - can be OpenAI, local, or template
+            # CRITICAL: Use temperature=0 for full determinism (no randomness)
+            # This ensures identical inputs produce identical outputs
             answer = await self.provider.generate_response(
                 system_prompt=system_prompt,
                 messages=messages,
-                temperature=0.1,  # Low temperature for consistency
+                temperature=0.0,  # Zero temperature for full determinism
                 max_tokens=1000
             )
+            
+            # CRITICAL: Validate response for hallucinations
+            # Combine all KB content for validation
+            combined_kb_content = "\n".join([chunk.get("content", "") for chunk in kb_chunks])
+            
+            validation_result = self.hallucination_validator.validate_response(
+                response=answer,
+                kb_chunks=kb_chunks,
+                kb_content=combined_kb_content
+            )
+            
+            # If hallucinations detected, sanitize response
+            if not validation_result.is_valid:
+                answer = self.hallucination_validator.sanitize_response(answer, kb_chunks)
+                # Log warning
+                logger.warning(f"Hallucinations detected and removed: {validation_result.detected_hallucinations}")
+            
+            # Add warning if any warnings were found
+            if validation_result.warnings:
+                answer += "\n\n*Note: Some references may need verification.*"
             
             # Calculate confidence based on KB match scores
             # Use top chunk score (best match) for more accurate confidence
@@ -111,7 +139,6 @@ Knowledge Base Chunks:
                 # This gives better confidence when we have a very good top match
                 weighted_score = (top_score * 0.7 + avg_score * 0.3)
                 confidence = min(weighted_score * 1.15, 0.95)  # Cap at 0.95
-                print(f"[DEBUG LLM] Top score: {top_score:.3f}, Avg score: {avg_score:.3f}, Confidence: {confidence:.3f}")
             else:
                 confidence = 0.3  # Low confidence if no KB matches
             
@@ -132,10 +159,25 @@ Knowledge Base Chunks:
             }
             
         except Exception as e:
-            # Fallback on error
-            return {
-                "answer": f"I encountered an error processing your request. Please try again or contact support. Error: {str(e)}",
-                "confidence": 0.0,
-                "kb_references": []
+            # Use error handling service for safe fallback
+            context = {
+                "kb_references": kb_references,
+                "kb_chunks": kb_chunks
             }
+            fallback_response = self.error_handler.handle_llm_error(e, context)
+            
+            # If we have KB chunks, try to provide KB-only response
+            if kb_chunks and len(kb_chunks) > 0:
+                # Extract content from KB chunks
+                kb_content = "\n\n".join([
+                    f"**{chunk.get('title', 'KB Document')}**\n{chunk.get('content', '')[:500]}"
+                    for chunk in kb_chunks[:3]
+                ])
+                fallback_response = self.error_handler.get_fallback_response(
+                    FallbackMode.KB_ONLY,
+                    kb_content
+                )
+                fallback_response["kb_references"] = kb_references
+            
+            return fallback_response
 

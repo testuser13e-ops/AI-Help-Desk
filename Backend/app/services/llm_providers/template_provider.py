@@ -595,7 +595,6 @@ class TemplateProvider(BaseLLMProvider):
                                 cleaned_lines = combined_content
                 except Exception as e:
                     # Fallback to original logic if database query fails
-                    print(f"Warning: Could not get all chunks from document: {str(e)}")
                     pass
         
         # Count non-empty, non-header, non-metadata content lines

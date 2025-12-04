@@ -2,7 +2,7 @@
 Application configuration using Pydantic settings
 """
 from pydantic_settings import BaseSettings
-from pydantic import field_validator
+from pydantic import field_validator, ConfigDict
 from typing import List, Union
 
 
@@ -74,11 +74,20 @@ class Settings(BaseSettings):
     # Logging
     LOG_LEVEL: str = "INFO"
     
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = True
-        extra = "ignore"  
+    # Determinism Settings
+    LLM_TEMPERATURE: float = 0.0  # Zero temperature for full determinism
+    ENABLE_DETERMINISTIC_CACHE: bool = True  # Enable deterministic caching
+    
+    # Offline Mode (for air-gapped environments)
+    OFFLINE_MODE: bool = False  # Set to True for air-gapped deployments
+    KB_ONLY_MODE: bool = False  # Fallback to KB-only if LLM unavailable
+    
+    model_config = ConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore"
+    )  
 
 
 settings = Settings()

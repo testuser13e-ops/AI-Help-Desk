@@ -308,7 +308,7 @@ class KBConflictResolver:
         return None
     
     def _has_real_conflict(self, chunks: List[Dict]) -> bool:
-        """Check if there's a real conflict (deprecated vs current, or different versions)"""
+        """Check if there's a real conflict (deprecated vs current, or different versions, or different dates)"""
         if len(chunks) < 2:
             return False
         
@@ -320,10 +320,16 @@ class KBConflictResolver:
         # Check if there are different versions of the same document
         base_topics = [self._extract_base_topic(c.get("title", "")) for c in chunks]
         if len(set(base_topics)) == 1 and len(base_topics) > 1:
-            # Same base topic but multiple chunks - likely different versions
+            # Same base topic but multiple chunks - check for conflicts
             versions = [self._parse_version(c.get("metadata", {}).get("version", "1.0")) for c in chunks]
             if len(set(versions)) > 1:
                 return True  # Different versions
+            
+            # Check for different last_updated dates (same version, different dates = conflict)
+            dates = [self._parse_date(c.get("metadata", {}).get("last_updated", "")) for c in chunks]
+            valid_dates = [d for d in dates if d is not None]
+            if len(valid_dates) > 1 and len(set(valid_dates)) > 1:
+                return True  # Different dates with same version = conflict
         
         return False  # No real conflict, just related documents
     

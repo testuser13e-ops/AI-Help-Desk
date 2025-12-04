@@ -60,7 +60,6 @@ class KBLoader:
                         }
                     })
             except Exception as e:
-                print(f"Error loading {file_path}: {e}")
                 continue
         
         return documents
